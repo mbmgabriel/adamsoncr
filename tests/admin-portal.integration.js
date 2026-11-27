@@ -126,6 +126,42 @@ async function main() {
     ...collegeBody,
     active: false
   }, 409);
+  const registrationPath = 'user/register/researcher';
+  const registrationOptions = await expectStatus(registrationPath, 'GET', null, 200, null);
+  assert.ok(registrationOptions.colleges.some(row => row.id === college));
+  assert.ok(registrationOptions.departments.some(row => row.id === department));
+  const registration = {
+    username: `researcher_registration_${Date.now()}`,
+    email: `registration_${Date.now()}@example.test`,
+    password: 'local-test-password',
+    first_name: 'New',
+    last_name: 'Researcher',
+    dept_id: department,
+    role_id: 1,
+    active: false
+  };
+  await expectStatus(registrationPath, 'POST', { ...registration, password: 'short' }, 400, null);
+  await expectStatus(registrationPath, 'POST', { ...registration, dept_id: 2147483647 }, 400, null);
+  const registrations = await Promise.all([
+    request(registrationPath, 'POST', registration, null),
+    request(registrationPath, 'POST', { ...registration, username: registration.username + '_duplicate' }, null)
+  ]);
+  const registeredAccounts = await db.UserAccount.findAll({ where: { email: registration.email } });
+  created.users.push(...registeredAccounts.map(account => account.id));
+  assert.deepEqual(registrations.map(result => result.status).sort(), [201, 409]);
+  assert.equal(registeredAccounts.length, 1);
+  const [account] = registeredAccounts;
+  assert.equal(account.role_id, 2);
+  assert.equal(account.active, true);
+  assert.ok(await bcrypt.compare(registration.password, account.password));
+  const registeredProfile = await db.User.findOne({ where: { user_account_id: account.id } });
+  assert.equal(registeredProfile.first_name, registration.first_name);
+  assert.equal(registeredProfile.dept_id, department);
+  const credentials = { username: account.username, password: registration.password };
+  const registeredLogin = await expectStatus('user/login', 'POST', credentials, 200, null);
+  assert.equal(registeredLogin.UserAccount.role_id, 2);
+  assert.equal(registeredLogin.UserAccount.dept_id, department);
+
   const username = `admin_test_${Date.now()}`;
   const userBody = {
     username,
@@ -175,6 +211,9 @@ async function main() {
   })).dept_id, department);
   const lookups = await expectStatus('organization', 'GET', null, 200);
   assert.ok(!lookups.departments.some(d => d.id === department));
+  const updatedRegistrationOptions = await expectStatus(registrationPath, 'GET', null, 200, null);
+  assert.ok(!updatedRegistrationOptions.departments.some(d => d.id === department));
+  await expectStatus(registrationPath, 'POST', registration, 400, null);
   await expectStatus(`admin/colleges/${college}`, 'PUT', {
     ...renamedCollege,
     active: false
@@ -235,7 +274,7 @@ async function main() {
   });
   assert.equal(origin.headers.get('access-control-allow-origin'), 'http://localhost:3002');
   console.log(
-    'PASS: admin access, legacy bypass prevention, last-admin protection, organization CRUD, persistence, activation, password hashing, content publishing, application details, read-only approval access, CSV, audit, and local CORS.'
+    'PASS: admin access, legacy bypass prevention, last-admin protection, organization CRUD, persistence, activation, password hashing, researcher registration, content publishing, application details, read-only approval access, CSV, audit, and local CORS.'
     );
 }
 async function cleanup() {

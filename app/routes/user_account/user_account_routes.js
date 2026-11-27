@@ -4,6 +4,7 @@ const router = express.Router()
 const { UserAccountController } = require('../../controllers/user_account/user_account_controller')
 const verify_user_account = require('../../middlewares/auth/verify_user_account')
 const adminOnly = require('../../middlewares/auth/require_admin')
+const researcherRegistration = require('../../controllers/user_account/researcher_registration')
 const { upload_service } = require('../../services/upload_service/upload_service')
 
 // router.post('/initialize', UserAccountController.initialize)
@@ -29,6 +30,8 @@ const { upload_service } = require('../../services/upload_service/upload_service
  *              $ref: '#/components/schemas/Login'
 */
 router.post('/login', UserAccountController.login)
+router.get('/register/researcher', researcherRegistration.options)
+router.post('/register/researcher', researcherRegistration.register)
 /**
  *  @openapi
  *  /api/v1/user/register:
