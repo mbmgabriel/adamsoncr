@@ -10,7 +10,7 @@ Opening the monitoring list also enrolls previously approved research, idempoten
 No checklist item is silently marked complete or not applicable during enrollment.
 
 Roles 2, 6, and 7 can use the module. Researchers access only projects owned by their
-account, can read dates/remarks/history, and upload documents to document requirements.
+account, can read dates/remarks/history, and upload supporting documents to any applicable checklist item, including CRD process records. Uploads remain optional for process records and do not change which requirements mandate a document.
 CRD staff and directors can inspect all monitored projects and update the form.
 Other roles, including administrators and URB members, cannot use monitoring APIs.
 Researcher ownership follows the submitting account, not coauthor names in the form.
@@ -46,8 +46,8 @@ All paths below are under `/api/v1`, authenticated with the existing bearer toke
 | POST | /monitoring/:id/items/:itemId/files | Owner submission: multipart file and revision |
 | GET | /monitoring/:id/files/:fileId | Authorized, non-cacheable attachment download |
 
-Upload one PDF, PNG, or JPEG at a time, up to 20 MB. File signatures are checked.
-Files use generated names in `private_uploads/monitoring`, outside public `storage`.
+Upload one PDF, PNG, or JPEG at a time, up to 20 MB. Liquidation requirements for Tranches 1–3 also accept `.xls` and `.xlsx` workbooks; Excel signatures and workbook structure are validated. Other requirements continue to accept only PDF/images. File signatures are checked.
+Items marked not applicable cannot receive uploads until CRD reactivates them. All uploads set the item to For review; only CRD can verify completion. Files use generated names in `private_uploads/monitoring`, outside public `storage`.
 Retain this directory with the database when moving or backing up the backend.
 Original filenames are metadata only. File versions are preserved; a successful
 upload never deletes an older attachment. Failed database saves clean up new files.
@@ -114,3 +114,10 @@ to complete after printing. This form does not automatically certify clearance.
 A new file submission or reopened requirement locks all document endpoints until
 monitoring is complete again, while preserving the saved clearance details. Print
 and download use saved values; unsaved frontend changes must be saved first.
+
+### Monitoring notifications
+
+Enrollment, researcher file submissions, meaningful checklist changes, completion/reopening, and saved clearance details appear in the existing notification inbox for the project researcher and active CRD staff/directors. The actor is excluded. Links open the project or clearance form. Notifications are saved in the same transaction as the change and deduplicated by audit event and recipient; unchanged checklist/clearance saves do not notify. Existing read/unread controls and the visible-page 30-second refresh apply. No new database migration is required.
+
+### Administrator oversight
+Administrators can browse `/api/v1/admin/monitoring` (six rows per page), search titles/researchers, filter college/department and monitoring status, and export the filtered set at `/api/v1/admin/monitoring/export`. Overview includes monitoring totals and requirements awaiting review. Application rows include `monitoring_id` for approved enrolled research. Existing monitoring detail, attachment and completed-document GET endpoints allow administrators; mutation endpoints remain restricted to researchers and CRD reviewers. Admin reads do not enroll research or send notifications. No migration is required.

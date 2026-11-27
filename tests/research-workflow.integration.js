@@ -142,6 +142,7 @@ main().catch(error => { console.error(error.stack); process.exitCode = 1; }).fin
   if (researchId) {
     const monitored = await db.MonitoringProject.findOne({ where: { research_id: researchId } });
     if (monitored) {
+      await db.notifications.destroy({where:{application_type:'monitoring',application_id:monitored.id},force:true});
       await db.MonitoringClearance.destroy({ where: { project_id: monitored.id }, force: true });
       await db.MonitoringEvent.destroy({ where: { project_id: monitored.id }, force: true });
       await db.MonitoringItem.destroy({ where: { project_id: monitored.id }, force: true });

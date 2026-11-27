@@ -2,7 +2,7 @@ const db=require('../../models');
 const {checklist,progress}=require('./checklist');
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 async function log(projectId,itemId,actor,action,changes,transaction){
-  await db.MonitoringEvent.create({project_id:projectId,item_id:itemId,actor_id:actor?.id,actor_name:actor?.username,action,changes:JSON.stringify(changes)},{transaction});
+  return db.MonitoringEvent.create({project_id:projectId,item_id:itemId,actor_id:actor?.id,actor_name:actor?.username,action,changes:JSON.stringify(changes)},{transaction});
 }
 // Call with the research row locked. The same transaction protects approval and enrollment.
 async function enroll(research,transaction,actor){
@@ -16,7 +16,8 @@ async function enroll(research,transaction,actor){
   const name=p=>[p.first_name,p.middle_name,p.last_name].filter(Boolean).join(' ');
   project=await db.MonitoringProject.create({research_id:research.id,owner_account_id:owner.user_account_id,form_version:'F-CRD-003 (09-01-23)',snapshot:JSON.stringify({title:research.title,researchers:[...new Set([name(owner),...investigators.map(name)].filter(Boolean))],college:department?.dept_desc||'',department:department?.dept_name||'',duration:research.research_duration||''})},{transaction});
   await db.MonitoringItem.bulkCreate(checklist.map(item=>({...item,project_id:project.id,status:'pending',revision:0})),{transaction});
-  await log(project.id,null,actor,'enrolled',{research_id:research.id},transaction);
+  const event=await log(project.id,null,actor,'enrolled',{research_id:research.id},transaction);
+  await require('./notifications').started(project,actor,event,transaction);
   return project;
 }
 async function syncApproved(account){

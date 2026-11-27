@@ -3,7 +3,7 @@ const auth=require('../../middlewares/auth/verify_user_account');
 const c=require('../../controllers/monitoring/controller');
 const multer=require('multer');
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:1,parts:3,fieldSize:40}});
-router.use(auth,(req,res,next)=>[2,6,7].includes(Number(req.user.role_id))?next():res.status(403).json({message:'Project monitoring is available to researchers, CRD staff, and directors.'}));
+router.use(auth,(req,res,next)=>([2,6,7].includes(Number(req.user.role_id)) || Number(req.user.role_id)===1 && req.method==='GET' && req.path!=='/')?next():res.status(403).json({message:'Project monitoring is available to researchers, CRD staff, and directors.'}));
 router.get('/',c.list);
 router.get('/:id',c.detail);
 const documents=require('../../controllers/monitoring/documents');

@@ -94,6 +94,7 @@ async function applications(req) {
   const [profiles, statuses] = await Promise.all([db.User.findAll({
     include: [db.Departments]
   }), db.StatusTables.findAll()]);
+  const monitoring = new Map((await db.MonitoringProject.findAll({attributes:['id','research_id']})).map(p=>[p.research_id,p.id]));
   const owners = new Map(profiles.map(p => [p.id, p]));
   const statusNames = new Map(statuses.map(s => [s.id, s.status]));
   let rows = [];
@@ -118,6 +119,7 @@ async function applications(req) {
       return {
         id: r.id,
         type,
+        monitoring_id: type==='research'&&Number(r.status_id)===2 ? monitoring.get(r.id)||null : null,
         title: r[titleField] || '(Untitled)',
         status_id: statusId,
         status: statusNames.get(statusId) || 'Pending',
@@ -165,6 +167,7 @@ const Admin = {
           active: true
         }
       }),
+      monitoring: await require('../../services/monitoring/admin').summary(),
       applications: rows.length,
       pending: rows.filter(r => !['2', '10', '11'].includes(String(r.status_id))).length,
       byType: ['research', 'assistance', 'incentive'].map(type => ({

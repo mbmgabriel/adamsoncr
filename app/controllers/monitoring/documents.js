@@ -50,7 +50,8 @@ module.exports={
     const before=record?JSON.parse(record.data):null;
     if(record)await record.update({data:JSON.stringify(form),revision:record.revision+1,updated_by:req.user.id},{transaction});
     else record=await db.MonitoringClearance.create({project_id:result.project.id,form_version:version,data:JSON.stringify(form),revision:1,created_by:req.user.id,updated_by:req.user.id},{transaction});
-    await service.log(result.project.id,null,req.user,'clearance_saved',{before,after:form},transaction);
+    const event=await service.log(result.project.id,null,req.user,'clearance_saved',{before,after:form},transaction);
+    await require('../../services/monitoring/notifications').clearanceSaved(result.project,req.user,event,before,form,transaction);
     return {...result,clearance:serialize(record,result.project),message:'Clearance details saved. You can now download or print the form.'};
   })
 };
