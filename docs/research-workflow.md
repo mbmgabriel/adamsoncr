@@ -11,9 +11,11 @@ dean 5, CRD staff 6, CRD director 7, and URB member 8.
    the application to coordinator review. Supporting documents are retained.
 4. Chairperson, dean, and CRD staff endorse in that order. These roles cannot
    request revisions.
-5. After dean endorsement, CRD staff assigns two or more distinct active URB members using the
+5. URB review is optional. After dean endorsement, CRD staff may assign distinct active URB members using the
    existing URB assignment screen. Additional members can be assigned. A member
-   who has already approved cannot be removed; retained decisions are preserved.
+   can be removed even after approving; retained reviewers keep their decisions.
+   With no reviewers assigned, the director can proceed after all required departmental and staff endorsements.
+   Reassigning a removed reviewer starts a fresh pending review.
    Saving assignments also records the staff endorsement; a separate endorsement click is optional.
 6. Only selected URB members see the research in their review queue and may
    approve it. Each member's approval is stored as endorsement status 6 and shown
@@ -24,7 +26,7 @@ dean 5, CRD staff 6, CRD director 7, and URB member 8.
    version increment. Departmental endorsements and files are retained. All URB
    decisions reset to pending so every member reviews the updated application.
    Previous remarks and decisions are archived under the same version number.
-8. When every selected member has approved, the director can complete the research.
+8. After all required endorsements, the director can complete the research when no URB reviewers are assigned or every assigned member has approved.
    This sets both the research and director final-step status to 2, Completed.
    Assigning URB reviewers keeps the director pending; it is not an endorsement.
    The displayed final sequence is URB 1, URB 2 (and any additional members), then
@@ -43,9 +45,9 @@ user profile IDs returned by `urb-members`, not account IDs.
 | GET | `/urb-members` | CRD staff lists active URB members |
 | GET | `/:id/workflow` | Current stage, available actions, selected members, raw application data |
 | PUT | `/:id/review` | `{ "action": "endorse" / "request_revision" / "approve_urb", "remarks": "..." }` |
-| PUT | `/:id/urb-members` | CRD staff assigns `{ "member_ids": [8, 9] }` (minimum two) |
+| PUT | `/:id/urb-members` | CRD staff saves `{ "member_ids": [8, 9] }`; `[]` clears assignments |
 | PUT | `/:id/resubmit` | Researcher submits revised application, investigators, and budget arrays |
-| PUT | `/:id/complete` | Director completes after all URB approvals |
+| PUT | `/:id/complete` | Director completes after required endorsements and any assigned URB approvals |
 
 Workflow mutations run in a transaction and lock the research row to serialize
 concurrent decisions. Older research endorsement routes also enforce these gates.

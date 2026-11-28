@@ -1,3 +1,4 @@
+const { proposalApprovedMessage } = require('./presentation');
 const { randomUUID } = require('crypto');
 const { workflow } = require('../research/workflow');
 const db = require('../../models');
@@ -39,7 +40,7 @@ async function researchEvent(research, event, actor, transaction, remarks = '') 
     approve_urb: `A URB reviewer approved “${title}”.`,
     request_revision: `${roleNames[Number(actor?.role_id)] || 'A reviewer'} requested revisions to “${title}”: ${remarks}`,
     assigned: `The URB reviewer assignments for “${title}” have been updated.`,
-    completed: `Your research “${title}” has been completed.`,
+    completed: proposalApprovedMessage(title),
   };
   if (messages[event]) await send(owner?.user_account_id, event === 'request_revision' ? `pending:research:${research.id}:${cycle}:revision` : `event:${randomUUID()}`, messages[event]);
   if (Number(research.status_id) === 5) {

@@ -1,3 +1,4 @@
+const { notificationMessage } = require('../../services/notifications/presentation');
 const router = require('express').Router();
 const { Op } = require('sequelize');
 const db = require('../../models');
@@ -31,7 +32,7 @@ router.get('/', wrap(async (req, res) => {
     db.notifications.count({ where: { ...scope(req), ...unread } }),
   ]);
   const hasMore = rows.length > limit;
-  const notifications = rows.slice(0, limit).map(row => ({ id: row.id, notification: row.notification,
+  const notifications = rows.slice(0, limit).map(row => ({ id: row.id, notification: notificationMessage(row),
     event_type: row.event_type, application_type: row.application_type, application_id: row.application_id,
     target_path: row.target_path, read_status: Number(row.read_status) === 1 ? 1 : 0, created_at: row.created_at }));
   const last = notifications[notifications.length - 1];

@@ -27,6 +27,7 @@ const { FormTypesRoutes } = require("./form_types/form_types_routes")
 var router = express.Router();
 const adminController = require('../controllers/admin/admin_controller');
 const accountAuth = require('../middlewares/auth/verify_user_account');
+router.get('/dashboard/analytics', accountAuth, require('../controllers/dashboard/analytics'));
 router.use('/admin', require('./admin/admin_routes'));
 router.use('/monitoring', require('./monitoring/routes'));
 router.get('/site-content', accountAuth, adminController.published);

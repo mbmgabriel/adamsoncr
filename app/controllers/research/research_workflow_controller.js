@@ -1,6 +1,7 @@
 const db = require('../../models');
 const { researchEvent } = require('../../services/notifications/service');
 const { budgetEntries } = require('../../services/research/budget');
+const { requireReviewedSections } = require('../../services/research/review-checklist');
 const { workflow } = require('../../services/research/workflow');
 const fail = (status, message) => { const error = new Error(message); error.status = status; throw error; };
 
@@ -75,6 +76,7 @@ const ResearchWorkflowController = {
     const allowed = action === 'request_revision' ? state.can_request_revision :
       action === 'approve_urb' ? state.can_approve_urb : state.can_endorse;
     if (!allowed) fail(409, 'This action is not available at the current review stage.');
+    requireReviewedSections(role, action, req.body.reviewed_sections);
     const remarks = String(req.body.remarks || '').trim();
     if (action === 'request_revision' && !remarks) fail(400, 'Explain the revisions required.');
     const own = endorsements.find(e => e.endorsement_rep_id === actor.id);
@@ -90,16 +92,13 @@ const ResearchWorkflowController = {
     const { actor, research, endorsements, state } = await context(req, transaction);
     if (!state.can_assign_urb) fail(409, 'Only assigned CRD staff can assign URB members after the coordinator, chairperson, and dean endorsements.');
     const ids = req.body.member_ids;
-    if (!Array.isArray(ids) || ids.length < 2 || !ids.every(id => Number.isInteger(id) && id > 0) || new Set(ids).size !== ids.length) {
-      fail(400, 'Select at least two distinct URB members.');
+    if (!Array.isArray(ids) || !ids.every(id => Number.isInteger(id) && id > 0) || new Set(ids).size !== ids.length) {
+      fail(400, 'Choose distinct active URB members, or an empty list to clear the assignment.');
     }
     const members = await db.User.findAll({ where: { id: ids },
       include: [{ model: db.UserAccount, where: { role_id: 8, active: true }, attributes: ['role_id'] }], transaction });
     if (members.length !== ids.length) fail(400, 'Every selected reviewer must be an active URB member.');
     const existing = endorsements.filter(e => Number(e.User?.UserAccount?.role_id) === 8);
-    if (existing.some(e => e.status_id === 6 && !ids.includes(e.endorsement_rep_id))) {
-      fail(409, 'A URB member who has approved cannot be removed.');
-    }
     for (const entry of existing) {
       if (!ids.includes(entry.endorsement_rep_id)) await entry.destroy({ transaction });
     }
@@ -114,11 +113,11 @@ const ResearchWorkflowController = {
     if (staffChanged) await staff.update({ status_id: 6, updated_by: req.user.id }, { transaction });
     await research.update({ status_id: 3 }, { transaction });
     if (assignmentsChanged || staffChanged) await researchEvent(research, assignmentsChanged ? 'assigned' : 'endorse', req.user, transaction);
-    return { message: 'URB reviewers assigned. Awaiting all assigned members’ approvals.' };
+    return { message: ids.length ? 'URB reviewers assigned. Awaiting all assigned members’ approvals.' : 'No URB reviewers assigned. The director can proceed after all required endorsements.' };
   }),
   complete: run(async (req, transaction) => {
     const { actor, research, endorsements, state } = await context(req, transaction);
-    if (!state.can_complete) fail(409, 'Completion requires director access and approval from every assigned URB member.');
+    if (!state.can_complete) fail(409, 'Completion requires assigned director access, all departmental and CRD staff endorsements, and approval from every assigned URB member.');
     const director = endorsements.find(entry => entry.endorsement_rep_id === actor.id);
     await director.update({ status_id: 2, updated_by: req.user.id }, { transaction });
     await research.update({ status_id: 2, updated_by: req.user.id }, { transaction });

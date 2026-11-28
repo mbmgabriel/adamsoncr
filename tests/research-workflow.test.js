@@ -40,10 +40,10 @@ test('assigned staff can assign after dean endorsement without separately endors
   assert.equal(state.can_assign_urb, true);
   assert.equal(state.can_endorse, false);
   assert.equal(state.can_complete, false);
-  assert.equal(state.stage, 'urb_assignment');
+  assert.equal(state.stage, 'director_completion');
 });
-test('completion requires at least two assigned URB members and all approvals', () => {
-  for (const urb of [[], [row(8, 6, 10)], [row(8, 6, 10), row(8, 4, 11)], [row(8, 6, 10), row(8, 6, 11), row(8, 4, 12)]]) {
+test('completion requires every assigned URB member to approve', () => {
+  for (const urb of [[row(8, 4, 10)], [row(8, 6, 10), row(8, 4, 11)], [row(8, 6, 10), row(8, 6, 11), row(8, 4, 12)]]) {
     assert.equal(workflow(research, [...departmental, row(7, 4), ...urb], 7, 7).can_complete, false);
   }
   const rows = [...departmental, row(7, 4), row(8, 6, 10), row(8, 6, 11), row(8, 6, 12)];
@@ -89,4 +89,25 @@ test('URB revision exposes minor route and remarks and pauses review until owner
     }
   }
   assert.equal(workflow(revised, [row(3, 5)], 2, 2).revision_type, 'coordinator');
+});
+
+test('a single assigned reviewer can approve and unlock final director approval', () => {
+  const rows = [...departmental, row(7, 4), row(8, 4, 10)];
+  assert.equal(workflow(research, rows, 10, 8).can_approve_urb, true);
+  assert.equal(workflow(research, rows, 7, 7).can_complete, false);
+  rows[rows.length - 1].status_id = 6;
+  assert.equal(workflow(research, rows, 7, 7).can_complete, true);
+});
+
+test('URB is optional but required endorsements and assigned director access still gate completion', () => {
+  const rows = [...departmental, row(7)];
+  const ready = workflow(research, rows, 7, 7);
+  assert.equal(ready.can_complete, true);
+  assert.equal(ready.stage, 'director_completion');
+  assert.equal(ready.all_urb_approved, false);
+  assert.equal(workflow(research, rows, 99, 7).can_complete, false);
+  for (const role of [3, 4, 5, 6]) {
+    const pending = rows.map(entry => entry.endorsement_rep_id === role ? row(role) : entry);
+    assert.equal(workflow(research, pending, 7, 7).can_complete, false);
+  }
 });

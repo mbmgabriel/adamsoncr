@@ -1,3 +1,4 @@
+const { REVIEW_SECTION_KEYS } = require('../app/services/research/review-checklist');
 // Explicitly local-only: npm run test:notifications:local
 require('dotenv').config();
 const assert = require('node:assert/strict');
@@ -51,10 +52,12 @@ async function main() {
   await request(stranger.account, `/endorsements/research/${research.id}`, 'GET', undefined, 404);
   const comments = await request(owner.account, `/endorsements/research/${research.id}`);
   assert.ok(comments.Endorsements.every(row => Number(row.form_type_id) === 1));
+  await request(coordinator.account, `${path}/review`, 'PUT', { action: 'endorse' }, 400);
+  await request(coordinator.account, `/endorsements/status/${research.id}/1`, 'PUT', { status_id: 6 }, 400);
   // Failed notification insertion must roll back the actual endorsement.
   const createNotification = db.notifications.create;
   db.notifications.create = async () => { throw new Error('Injected notification failure'); };
-  try { await request(coordinator.account, `${path}/review`, 'PUT', { action: 'endorse' }, 500); }
+  try { await request(coordinator.account, `${path}/review`, 'PUT', { action: 'endorse', reviewed_sections: REVIEW_SECTION_KEYS }, 500); }
   finally { db.notifications.create = createNotification; }
   assert.equal((await db.Endorsements.findOne({ where: { research_id: research.id, form_type_id: 1, endorsement_rep_id: coordinator.profile.id } })).status_id, 4);
   await request(coordinator.account, `${path}/review`, 'PUT', { action: 'request_revision', remarks: 'Clarify methods.' });
@@ -67,11 +70,11 @@ async function main() {
   assert.equal(await count(owner, 'research', research.id), 1);
   await request(owner.account, `${path}/resubmit`, 'PUT', body);
   assert.equal(await count(coordinator, 'research', research.id), 2);
-  await request(coordinator.account, `${path}/review`, 'PUT', { action: 'endorse' });
+  await request(coordinator.account, `${path}/review`, 'PUT', { action: 'endorse', reviewed_sections: REVIEW_SECTION_KEYS });
   assert.equal(await count(chair, 'research', research.id), 1);
-  await request(chair.account, `${path}/review`, 'PUT', { action: 'endorse' });
+  await request(chair.account, `${path}/review`, 'PUT', { action: 'endorse', reviewed_sections: REVIEW_SECTION_KEYS });
   assert.equal(await count(dean, 'research', research.id), 1);
-  await request(dean.account, `${path}/review`, 'PUT', { action: 'endorse' });
+  await request(dean.account, `${path}/review`, 'PUT', { action: 'endorse', reviewed_sections: REVIEW_SECTION_KEYS });
   assert.equal(await count(staff, 'research', research.id), 1);
   const ids = [urb1.profile.id, urb2.profile.id];
   await request(staff.account, `${path}/urb-members`, 'PUT', { member_ids: ids });
@@ -79,16 +82,20 @@ async function main() {
   const beforeAssignmentRepeat = await count(owner, 'research', research.id);
   await request(staff.account, `${path}/urb-members`, 'PUT', { member_ids: ids });
   assert.equal(await count(owner, 'research', research.id), beforeAssignmentRepeat);
-  await request(urb1.account, `${path}/review`, 'PUT', { action: 'approve_urb' });
+  await request(urb1.account, `${path}/review`, 'PUT', { action: 'approve_urb', reviewed_sections: REVIEW_SECTION_KEYS });
   assert.equal(await count(director, 'research', research.id), 0);
   await request(urb2.account, `${path}/review`, 'PUT', { action: 'request_revision', remarks: 'Minor spelling edits.' });
   const previousUrb = await count(urb1, 'research', research.id);
   await request(owner.account, `${path}/resubmit`, 'PUT', body);
   assert.equal(await count(urb1, 'research', research.id), previousUrb + 1);
-  for (const user of [urb1, urb2]) await request(user.account, `${path}/review`, 'PUT', { action: 'approve_urb' });
+  for (const user of [urb1, urb2]) await request(user.account, `${path}/review`, 'PUT', { action: 'approve_urb', reviewed_sections: REVIEW_SECTION_KEYS });
   assert.equal(await count(director, 'research', research.id), 1);
   await request(director.account, `${path}/complete`, 'PUT', {});
-  assert.ok((await list(owner)).notifications.some(row => row.event_type === 'completed'));
+  const approvalNotification = (await list(owner)).notifications.find(row => row.event_type === 'completed');
+  assert.equal(approvalNotification.notification, `Your research proposal “${body.title}” has been approved!`);
+  // Existing stored completion notifications receive the proposal wording at read time.
+  await db.notifications.update({ notification: `Your research “${body.title}” has been completed.` }, { where: { id: approvalNotification.id } });
+  assert.equal((await list(owner)).notifications.find(row => row.id === approvalNotification.id).notification, approvalNotification.notification);
   await backfillResearch();
 
   const assistanceRoute = '/request-assistance-forms';
@@ -272,6 +279,34 @@ async function main() {
     });
     assert.equal(await count(director, type, form.id), 1);
   }
+  await request(null, '/dashboard/analytics', 'GET', undefined, 401);
+  await request(director.account, '/dashboard/analytics?period=month&month=2026-13', 'GET', undefined, 400);
+  await request(director.account, '/dashboard/analytics?period=range&from=2026-12-01&to=2026-11-01', 'GET', undefined, 400);
+  const monthly = await request(director.account, '/dashboard/analytics?period=month&month=2026-11');
+  assert.equal(monthly.period.label, 'November 2026');
+  assert.ok(monthly.charts.published.every(row => row.name === 'Nov 2026'));
+  assert.ok(monthly.charts.presented.every(row => row.name === 'Nov 2026'));
+  const quarterly = await request(director.account, '/dashboard/analytics?period=quarter&year=2026&quarter=4');
+  assert.equal(quarterly.period.start, '2026-10-01');
+  assert.equal(quarterly.period.end, '2026-12-31');
+  const ranged = await request(director.account, '/dashboard/analytics?period=range&from=2026-11-01&to=2026-11-30');
+  assert.deepEqual(ranged.totals, monthly.totals);
+  const globalAnalytics = await request(director.account, '/dashboard/analytics');
+  assert.equal(globalAnalytics.totals.researchProposals, await db.Research.count());
+  assert.equal(globalAnalytics.totals.applicationsReviewed, await db.Research.count({ where: { status_id: 1 } }));
+  assert.equal(globalAnalytics.totals.publishedResearch, await db.IncentiveForms.count());
+  assert.equal(globalAnalytics.totals.presentedResearch, await db.RequestAssistanceForms.count());
+  const ownerAnalytics = await request(owner.account, '/dashboard/analytics');
+  assert.equal(ownerAnalytics.totals.researchProposals, await db.Research.count({ where: { created_by: owner.profile.id } }));
+  assert.equal(ownerAnalytics.totals.publishedResearch, await db.IncentiveForms.count({ where: { created_by: owner.account.id } }));
+  const strangerAnalytics = await request(stranger.account, '/dashboard/analytics');
+  assert.equal(strangerAnalytics.totals.researchProposals, 0);
+  assert.equal(strangerAnalytics.totals.publishedResearch, 0);
+  const coordinatorAnalytics = await request(coordinator.account, '/dashboard/analytics');
+  assert.equal(coordinatorAnalytics.scope, 'Assigned researchers');
+  const assignmentRows = await db.Endorsements.findAll({ where: { endorsement_rep_id: coordinator.profile.id, form_type_id: 1 } });
+  assert.equal(coordinatorAnalytics.totals.researchProposals, await db.Research.count({ where: { id: assignmentRows.map(row => row.research_id) } }));
+
   // Stable pagination for identical timestamps, account isolation, idempotent read controls.
   const sameTime = new Date('2026-10-25T12:00:00Z');
   for (let index = 0; index < 3; index++) {
