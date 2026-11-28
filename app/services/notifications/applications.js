@@ -115,6 +115,19 @@ const createForm = type => respond(async (req, transaction) => {
   await formEvent(type, form, 'submitted', req.user, transaction);
   return { status: 201, body: { [spec.model]: form, Message: 'Application submitted.' } };
 });
+async function withSubmitters(rows, transaction) {
+  const accountIds = [...new Set(rows.map(row => row.created_by).filter(Boolean))];
+  const accounts = accountIds.length ? await db.UserAccount.findAll({
+    where: { id: accountIds }, attributes: ['id', 'email'],
+    include: [{ model: db.User, attributes: ['first_name', 'middle_name', 'last_name'] }], transaction,
+  }) : [];
+  const submitters = new Map(accounts.map(account => [Number(account.id), {
+    account_id: account.id,
+    name: [account.User?.first_name, account.User?.middle_name, account.User?.last_name].filter(Boolean).join(' '),
+    email: account.email,
+  }]));
+  return rows.map(row => ({ ...row.toJSON(), Submitter: submitters.get(Number(row.created_by)) || { account_id: row.created_by } }));
+}
 const listForms = (type, own = false) => respond(async (req, transaction) => {
   const spec = specs[type];
   let where = { created_by: req.user.id };
@@ -125,7 +138,7 @@ const listForms = (type, own = false) => respond(async (req, transaction) => {
     where = { id: assignments.map(e => e.research_id) };
   }
   const rows = await db[spec.model].findAll({ where, include: includes(type), order: [['created_at', 'DESC'], ['id', 'DESC']], transaction });
-  return { body: { [spec.model]: rows } };
+  return { body: { [spec.model]: await withSubmitters(rows, transaction) } };
 });
 async function canView(type, form, account, transaction) {
   if (Number(form.created_by) === Number(account.id) || Number(account.role_id) === 1) return true;
@@ -137,7 +150,7 @@ const getForm = type => respond(async (req, transaction) => {
   const spec = specs[type];
   const form = await db[spec.model].findByPk(req.params.id, { include: includes(type), transaction });
   if (!form || !await canView(type, form, req.user, transaction)) fail(404, 'Application is unavailable.');
-  return { body: { [spec.model]: [form] } };
+  return { body: { [spec.model]: await withSubmitters([form], transaction) } };
 });
 async function downloadAssistanceAttachment(req, res, next) {
   try {

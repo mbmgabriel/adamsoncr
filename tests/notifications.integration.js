@@ -114,10 +114,15 @@ async function main() {
   assert.equal(withAttachment.attachment_data, undefined);
   const ownerHistory = await request(owner.account, `${assistanceRoute}/user`);
   const ownerEntry = ownerHistory.RequestAssistanceForms.find(row => row.id === withAttachment.id);
+  assert.equal(ownerEntry.Submitter.account_id, owner.account.id);
+  assert.ok(ownerEntry.Submitter.name);
+  assert.equal(ownerEntry.Submitter.password, undefined);
+  assert.equal(ownerEntry.Submitter.token, undefined);
   assert.equal(ownerEntry.attachment_name, 'conference-proof.pdf');
   assert.equal(ownerEntry.attachment_data, undefined);
   const review = await request(director.account, `${assistanceRoute}/all`);
   const reviewEntry = review.RequestAssistanceForms.find(row => row.id === withAttachment.id);
+  assert.deepEqual(reviewEntry.Submitter, ownerEntry.Submitter);
   assert.equal(reviewEntry.attachment_name, 'conference-proof.pdf');
   assert.equal(reviewEntry.attachment_data, undefined);
   const attachmentPath = `${assistanceRoute}/${withAttachment.id}/attachment`;
