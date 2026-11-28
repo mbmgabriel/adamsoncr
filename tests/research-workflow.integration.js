@@ -24,13 +24,20 @@ async function main() {
   }
   const owner = tokens.local_researcher, director = tokens.local_crd_director, staff = tokens.local_crd_staff;
   const body = { title: 'LOCAL TEST - Temporary full workflow verification', category: '1', purpose_id: 1,
-    version_number: '999', research_investigators: [], budget_breakdowns: [] };
+    version_number: '999', research_investigators: [], budget_breakdowns: [
+      { custom_name: 'Transcription', amount: 1250.5 },
+      { custom_name: 'Printing', amount: 200 },
+    ] };
+  await request(owner, '/research/full/create', 'POST', { ...body, budget_breakdowns: [{ custom_name: ' ', amount: 50 }] }, 400);
   const created = await request(owner, '/research/full/create', 'POST', body, 201);
   researchId = created.Research.id;
   const retainedDocument = await db.ResearchDocuments.create({ research_id: researchId,
     document_title_id: 1, document_filepath: '/local-test-retained-document.pdf' });
   assert.equal(created.Research.version_number, '1');
   const path = `/research/${researchId}`;
+  const submittedBudget = (await request(owner, path)).Research.budget_breakdowns;
+  assert.deepEqual(submittedBudget.map(item => [item.custom_name, Number(item.amount)]).sort(),
+    [['Printing', 200], ['Transcription', 1250.5]]);
   await request(tokens.local_chair, `${path}/review`, 'PUT', { action: 'endorse' }, 409);
   await request(director, `${path}/complete`, 'PUT', {}, 409);
   await request(tokens.local_rc, `${path}/review`, 'PUT', { action: 'request_revision' }, 400);
@@ -39,7 +46,12 @@ async function main() {
   assert.equal(returned.research.status_id, 5);
   assert.equal(returned.workflow.can_resubmit, true);
   await request(tokens.local_chair, `${path}/resubmit`, 'PUT', body, 409);
-  const revised = await request(owner, `${path}/resubmit`, 'PUT', { ...body, title: body.title + ' v2' });
+  await request(owner, `${path}/resubmit`, 'PUT', { ...body, budget_breakdowns: [{ custom_name: 'Transcription', amount: 0 }] }, 400);
+  const revised = await request(owner, `${path}/resubmit`, 'PUT', {
+    ...body, title: body.title + ' v2', budget_breakdowns: [{ custom_name: '  Transcription  ', amount: 1400 }],
+  });
+  const revisedBudget = (await request(owner, path)).Research.budget_breakdowns;
+  assert.deepEqual(revisedBudget.map(item => [item.custom_name, Number(item.amount)]), [['Transcription', 1400]]);
   assert.equal(revised.Research.version_number, '2');
   assert.equal(revised.Research.status_id, 1);
   assert.equal(revised.Research.purpose_id, 2);

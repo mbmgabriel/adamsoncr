@@ -10,6 +10,7 @@ module.exports = (sequelize, DataTypes) => {
      * The `models/index` file will call this method automatically.
      */
     static associate(models) {
+      models.IncentiveForms.hasMany(models.IncentiveFiles, { foreignKey: 'incentive_form_id' });
       models.IncentiveForms.belongsTo(models.SIncentiveTypes, { foreignKey: 'incentive_type_id' });
       models.IncentiveForms.belongsTo(models.SPeerReviewProof, { foreignKey: 'peer_review_proof_id' });
       models.IncentiveForms.hasMany(models.CAttachmentInfos, { foreignKey: 'incentive_form_id' });
@@ -21,6 +22,11 @@ module.exports = (sequelize, DataTypes) => {
     email_address: DataTypes.STRING,
     contact_number: DataTypes.STRING,
     incentive_type_id: DataTypes.INTEGER,
+    incentive_type_ids: {
+      type: DataTypes.TEXT,
+      get() { const value = this.getDataValue('incentive_type_ids'); return value ? JSON.parse(value) : null; },
+      set(value) { this.setDataValue('incentive_type_ids', value == null ? null : JSON.stringify(value)); },
+    },
     submission_date: DataTypes.DATE,
     publisher_info: DataTypes.STRING,
     title_of_work: DataTypes.STRING,

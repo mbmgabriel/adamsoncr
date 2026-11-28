@@ -15,9 +15,9 @@ async function main() {
   server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
   async function request(account, path, method = 'GET', body, expected = 200) {
-    const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json',
+    const response = await fetch(base + path, { method, headers: { ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(account ? { Authorization: `Bearer ${TokenService.generateToken(account.id)}` } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }) });
     const data = await response.json();
     assert.equal(response.status, expected, `${method} ${path}: ${JSON.stringify(data)}`);
     checks++;
@@ -91,6 +91,153 @@ async function main() {
   assert.ok((await list(owner)).notifications.some(row => row.event_type === 'completed'));
   await backfillResearch();
 
+  const assistanceRoute = '/request-assistance-forms';
+  const noAttachment = (await request(owner.account, `${assistanceRoute}/create`, 'POST', {
+    research_paper_title: 'Assistance without an attachment',
+    attachment_name: 'Injected filename.pdf',
+  }, 201)).RequestAssistanceForms;
+  applications.push(['assistance', noAttachment.id]);
+  assert.equal(noAttachment.attachment_name, undefined);
+  await request(owner.account, `${assistanceRoute}/${noAttachment.id}/attachment`, 'GET', undefined, 404);
+
+  const attachmentBody = content => {
+    const data = new FormData();
+    data.append('application', JSON.stringify({ research_paper_title: 'Assistance with an attachment' }));
+    data.append('attachment', new Blob([content], { type: 'application/pdf' }), 'conference-proof.pdf');
+    return data;
+  };
+  await request(owner.account, `${assistanceRoute}/create`, 'POST', attachmentBody('invalid'), 400);
+  const pdf = '%PDF-1.4\nLocal assistance attachment fixture';
+  const withAttachment = (await request(owner.account, `${assistanceRoute}/create`, 'POST', attachmentBody(pdf), 201)).RequestAssistanceForms;
+  applications.push(['assistance', withAttachment.id]);
+  assert.equal(withAttachment.attachment_name, 'conference-proof.pdf');
+  assert.equal(withAttachment.attachment_data, undefined);
+  const ownerHistory = await request(owner.account, `${assistanceRoute}/user`);
+  const ownerEntry = ownerHistory.RequestAssistanceForms.find(row => row.id === withAttachment.id);
+  assert.equal(ownerEntry.attachment_name, 'conference-proof.pdf');
+  assert.equal(ownerEntry.attachment_data, undefined);
+  const review = await request(director.account, `${assistanceRoute}/all`);
+  const reviewEntry = review.RequestAssistanceForms.find(row => row.id === withAttachment.id);
+  assert.equal(reviewEntry.attachment_name, 'conference-proof.pdf');
+  assert.equal(reviewEntry.attachment_data, undefined);
+  const attachmentPath = `${assistanceRoute}/${withAttachment.id}/attachment`;
+  await request(null, attachmentPath, 'GET', undefined, 401);
+  await request(stranger.account, attachmentPath, 'GET', undefined, 404);
+  await request(staff.account, attachmentPath, 'GET', undefined, 404);
+  for (const account of [owner.account, director.account]) {
+    const response = await fetch(base + attachmentPath, {
+      headers: { Authorization: `Bearer ${TokenService.generateToken(account.id)}` },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.match(response.headers.get('content-disposition'), /attachment.*conference-proof\.pdf/);
+    assert.equal(await response.text(), pdf);
+    checks++;
+  }
+
+  const proofTypes = await db.SAssistanceFormProofs.findAll({ limit: 2 });
+  assert.equal(proofTypes.length, 2);
+  const perProofBody = new FormData();
+  perProofBody.append('application', JSON.stringify({
+    research_paper_title: 'One file per proof',
+    CAssistanceFormProofs: proofTypes.map(proof => ({ proof_id: proof.id, is_active: 1 })),
+  }));
+  for (const proof of proofTypes) {
+    perProofBody.append(`proof_attachment_${proof.id}`, new Blob([pdf + proof.id]), `proof-${proof.id}.pdf`);
+  }
+  const perProofForm = (await request(owner.account, `${assistanceRoute}/create`, 'POST', perProofBody, 201)).RequestAssistanceForms;
+  applications.push(['assistance', perProofForm.id]);
+  const perProofReview = (await request(director.account, `${assistanceRoute}/${perProofForm.id}`)).RequestAssistanceForms[0];
+  for (const proof of proofTypes) {
+    const entry = perProofReview.CAssistanceFormProofs.find(row => row.proof_id === proof.id);
+    assert.equal(entry.attachment_name, `proof-${proof.id}.pdf`);
+    assert.equal(entry.attachment_data, undefined);
+    const filePath = `${assistanceRoute}/${perProofForm.id}/proofs/${proof.id}/attachment`;
+    await request(stranger.account, filePath, 'GET', undefined, 404);
+    for (const account of [owner.account, director.account]) {
+      const response = await fetch(base + filePath, { headers: { Authorization: `Bearer ${TokenService.generateToken(account.id)}` } });
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), pdf + proof.id);
+      checks++;
+    }
+  }
+  const uncheckedBody = new FormData();
+  uncheckedBody.append('application', JSON.stringify({ research_paper_title: 'Unchecked proof upload' }));
+  uncheckedBody.append(`proof_attachment_${proofTypes[0].id}`, new Blob([pdf]), 'unchecked.pdf');
+  await request(owner.account, `${assistanceRoute}/create`, 'POST', uncheckedBody, 400);
+
+  const categories = await db.SIncentiveTypes.findAll({ limit: 2 });
+  assert.equal(categories.length, 2);
+  const info = await db.SAttachmentInfos.findOne();
+  const peer = await db.SPeerReviewProof.findOne();
+  const itemKeys = [`type_${categories[0].id}`, `type_${categories[1].id}`, `info_${info.id}`, `peer_${peer.id}`];
+  const incentiveData = new FormData();
+  incentiveData.append('application', JSON.stringify({ title_of_work: 'Multiple incentive categories',
+    incentive_type_ids: categories.map(row => row.id), peer_review_proof_id: peer.id,
+    CAttachmentInfos: [{ info_id: info.id, is_active: 1 }],
+  }));
+  for (const key of itemKeys) incentiveData.append(`item_${key}`, new Blob([pdf + key]), `${key}.pdf`);
+  const incentive = (await request(owner.account, '/incentive-forms/create', 'POST', incentiveData, 201)).IncentiveForms;
+  applications.push(['incentive', incentive.id]);
+  const incentiveReview = (await request(director.account, `/incentive-forms/${incentive.id}`)).IncentiveForms[0];
+  assert.deepEqual(incentiveReview.incentive_type_ids, categories.map(row => row.id));
+  assert.equal(incentiveReview.IncentiveFiles.length, itemKeys.length);
+  for (const key of itemKeys) {
+    assert.equal(incentiveReview.IncentiveFiles.find(file => file.item_key === key).attachment_data, undefined);
+    const route = `/incentive-forms/${incentive.id}/files/${key}`;
+    await request(stranger.account, route, 'GET', undefined, 404);
+    for (const account of [owner.account, director.account]) {
+      const response = await fetch(base + route, { headers: { Authorization: `Bearer ${TokenService.generateToken(account.id)}` } });
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), pdf + key);
+      checks++;
+    }
+  }
+  const uncheckedIncentive = new FormData();
+  uncheckedIncentive.append('application', JSON.stringify({ incentive_type_ids: [categories[0].id] }));
+  uncheckedIncentive.append(`item_type_${categories[1].id}`, new Blob([pdf]), 'unchecked.pdf');
+  await request(owner.account, '/incentive-forms/create', 'POST', uncheckedIncentive, 400);
+
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Expense', 'Amount'], ['Travel', 100]]), 'Budget');
+  const docx = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(docx, 'word/document.xml', Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>'));
+  XLSX.CFB.utils.cfb_add(docx, '[Content_Types].xml', Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'));
+  const doc = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(doc, 'WordDocument', Buffer.from([0xec, 0xa5, ...Array(62).fill(0)]));
+  const officeFiles = [
+    ['xlsx', XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })],
+    ['xls', XLSX.write(workbook, { type: 'buffer', bookType: 'biff8' })],
+    ['docx', XLSX.CFB.write(docx, { type: 'buffer', fileType: 'zip' })],
+    ['doc', XLSX.CFB.write(doc, { type: 'buffer', fileType: 'cfb' })],
+  ];
+  for (const [extension, content] of officeFiles) {
+    for (const type of ['assistance', 'incentive']) {
+      const route = type === 'assistance' ? assistanceRoute : '/incentive-forms';
+      const field = type === 'assistance' ? `proof_attachment_${proofTypes[0].id}` : `item_type_${categories[0].id}`;
+      const payload = type === 'assistance'
+        ? { CAssistanceFormProofs: [{ proof_id: proofTypes[0].id, is_active: 1 }] }
+        : { incentive_type_ids: [categories[0].id] };
+      const makeBody = bytes => {
+        const data = new FormData();
+        data.append('application', JSON.stringify(payload));
+        data.append(field, new Blob([bytes]), `support.${extension}`);
+        return data;
+      };
+      await request(owner.account, `${route}/create`, 'POST', makeBody('invalid office file'), 400);
+      const model = type === 'assistance' ? 'RequestAssistanceForms' : 'IncentiveForms';
+      const form = (await request(owner.account, `${route}/create`, 'POST', makeBody(content), 201))[model];
+      applications.push([type, form.id]);
+      const filePath = type === 'assistance' ? `${route}/${form.id}/proofs/${proofTypes[0].id}/attachment` : `${route}/${form.id}/files/type_${categories[0].id}`;
+      const response = await fetch(base + filePath, { headers: { Authorization: `Bearer ${TokenService.generateToken(director.account.id)}` } });
+      assert.equal(response.status, 200);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(content));
+      assert.match(response.headers.get('content-disposition'), new RegExp(`support\\.${extension}`));
+      checks++;
+    }
+  }
+
   for (const [type, route, titleField] of [['assistance', 'request-assistance-forms', 'research_paper_title'], ['incentive', 'incentive-forms', 'title_of_work']]) {
     const model = type === 'assistance' ? db.RequestAssistanceForms : db.IncentiveForms;
     const key = type === 'assistance' ? 'RequestAssistanceForms' : 'IncentiveForms';
@@ -148,7 +295,10 @@ async function cleanup() {
       await require('./helpers/monitoring-fixtures')(id);
       for (const model of [db.ResearchVersions, db.ResearchInvestigators, db.BudgetBreakdowns, db.ResearchDocuments]) await model.destroy({ where: { research_id: id }, force: true });
       await db.Research.destroy({ where: { id }, force: true });
-    } else await (type === 'assistance' ? db.RequestAssistanceForms : db.IncentiveForms).destroy({ where: { id }, force: true });
+    } else {
+      if (type === 'incentive') await db.IncentiveFiles.destroy({ where: { incentive_form_id: id }, force: true });
+      await (type === 'assistance' ? db.RequestAssistanceForms : db.IncentiveForms).destroy({ where: { id }, force: true });
+    }
   }
   if (extras.length) await db.notifications.destroy({ where: { id: extras }, force: true });
   if (profiles.length) await db.User.destroy({ where: { id: profiles.map(row => row.id) }, force: true });

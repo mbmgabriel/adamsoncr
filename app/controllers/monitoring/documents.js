@@ -10,8 +10,31 @@ async function completed(req,transaction){
   if(!progress.finished)service.fail(409,'Complete all applicable monitoring requirements before downloading forms or filling out clearance.');
   return {project:service.serialize(project),items:items.map(i=>i.toJSON()),progress,generated_at:new Date().toISOString()};
 }
-function serialize(record,project){
-  return {saved:!!record,revision:record?.revision||0,form_version:version,updated_at:record?.updated_at||null,form:record?JSON.parse(record.data):{
+const approverRoles = {3:'coordinator',4:'chair',5:'dean',6:'staff',7:'director'};
+async function proposalApprovers(researchId, transaction) {
+  const endorsements = await db.Endorsements.findAll({
+    where: { research_id: researchId, form_type_id: 1, status_id: [2, 6] },
+    attributes: ['id', 'status_id'],
+    include: [{
+      model: db.User,
+      attributes: ['first_name', 'middle_name', 'last_name'],
+      required: true,
+      include: [{ model: db.UserAccount, attributes: ['role_id'], where: { role_id: [3, 4, 5, 6, 7] } }]
+    }],
+    order: [['id', 'DESC']],
+    transaction
+  });
+  const approvers = {};
+  for (const { User: profile, status_id: status } of endorsements) {
+    const role = approverRoles[profile.UserAccount?.role_id];
+    if (!role || approvers[role] || (role !== 'director' && Number(status) !== 6)) continue;
+    const name = [profile.first_name, profile.middle_name, profile.last_name].map(part => part?.trim()).filter(Boolean).join(' ');
+    if (name) approvers[role] = name;
+  }
+  return approvers;
+}
+async function serialize(record,project,transaction){
+  return {saved:!!record,revision:record?.revision||0,form_version:version,updated_at:record?.updated_at||null,approvers:await proposalApprovers(project.research_id,transaction),form:record?JSON.parse(record.data):{
     date_completed:'',college_department:[project.snapshot.college,project.snapshot.department].filter(Boolean).join(' / '),
     faculty_researchers:['',''],student_researchers:['','','','','']
   }};
@@ -34,13 +57,13 @@ module.exports={
   clearance:run(async(req,transaction)=>{
     const result=await completed(req,transaction);
     const record=await db.MonitoringClearance.findOne({where:{project_id:result.project.id},transaction});
-    return {...result,clearance:serialize(record,result.project)};
+    return {...result,clearance:await serialize(record,result.project,transaction)};
   }),
   clearanceExport:run(async(req,transaction)=>{
     const result=await completed(req,transaction);
     const record=await db.MonitoringClearance.findOne({where:{project_id:result.project.id},transaction});
     if(!record)service.fail(409,'Save the researcher clearance details before printing or downloading.');
-    return {...result,clearance:serialize(record,result.project)};
+    return {...result,clearance:await serialize(record,result.project,transaction)};
   }),
   save:run(async(req,transaction)=>{
     if(Number(req.user.role_id)!==2)service.fail(403,'Only the project researcher can fill out the clearance form.');
@@ -52,6 +75,6 @@ module.exports={
     else record=await db.MonitoringClearance.create({project_id:result.project.id,form_version:version,data:JSON.stringify(form),revision:1,created_by:req.user.id,updated_by:req.user.id},{transaction});
     const event=await service.log(result.project.id,null,req.user,'clearance_saved',{before,after:form},transaction);
     await require('../../services/monitoring/notifications').clearanceSaved(result.project,req.user,event,before,form,transaction);
-    return {...result,clearance:serialize(record,result.project),message:'Clearance details saved. You can now download or print the form.'};
+    return {...result,clearance:await serialize(record,result.project,transaction),message:'Clearance details saved. You can now download or print the form.'};
   })
 };

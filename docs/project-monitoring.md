@@ -17,8 +17,8 @@ Researcher ownership follows the submitting account, not coauthor names in the f
 
 The checklist includes separate entries for three funding tranches, two possible
 extensions, three liquidation tranches, and each research clearance requirement.
-Only conditional entries can be marked not applicable. Changes requested and not
-applicable require remarks. Submitted and returned dates are calendar dates; a
+CRD staff and directors can mark any checklist entry not applicable. Changes
+requested and not applicable require remarks. Submitted and returned dates are calendar dates; a
 returned date cannot precede a submitted date. New uploads set the Manila submission
 date and clear the previous returned date; old reviews remain in monitoring history.
 

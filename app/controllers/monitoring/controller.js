@@ -34,7 +34,6 @@ const c={
       if(typeof req.body.remarks!=='string'||req.body.remarks.length>5000)service.fail(400,'Remarks must be text up to 5000 characters.');
       const remarks=req.body.remarks.trim();
       if(['changes','na'].includes(status)&&!remarks)service.fail(400,'Explain the changes requested or why this requirement is not applicable.');
-      if(status==='na'&&!item.conditional)service.fail(400,'This is a mandatory checklist requirement.');
       if(status==='submitted'&&item.requires_file&&!await db.MonitoringAttachment.count({where:{item_id:item.id},transaction}))service.fail(400,'No attachment has been submitted.');
       const submitted_on=status==='complete'&&!req.body.submitted_on?item.submitted_on||service.today():service.date(req.body.submitted_on),returned_on=service.date(req.body.returned_on);
       if(returned_on&&(!submitted_on||returned_on<submitted_on))service.fail(400,'Date returned must be on or after date submitted.');

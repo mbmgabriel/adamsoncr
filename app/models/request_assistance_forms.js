@@ -30,6 +30,9 @@ module.exports = (sequelize, DataTypes) => {
     conference_link: DataTypes.STRING,
     acceptance_date: DataTypes.DATE,
     conference_date: DataTypes.DATE,
+    attachment_name: DataTypes.STRING(255),
+    attachment_type: DataTypes.STRING(128),
+    attachment_data: DataTypes.BLOB('long'),
     created_by: DataTypes.INTEGER,
     updated_by: DataTypes.INTEGER,
     deleted_by: DataTypes.INTEGER,
@@ -38,6 +41,7 @@ module.exports = (sequelize, DataTypes) => {
   }, {
     sequelize,
     modelName: 'RequestAssistanceForms',
+    defaultScope: { attributes: { exclude: ['attachment_data'] } },
   });
   return RequestAssistanceForms;
 };

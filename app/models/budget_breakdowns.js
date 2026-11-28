@@ -21,6 +21,7 @@ module.exports = (sequelize, DataTypes) => {
   BudgetBreakdowns.init({
     research_id: DataTypes.INTEGER,
     fund_id: DataTypes.INTEGER,
+    custom_name: DataTypes.STRING(150),
     amount: DataTypes.DECIMAL,
     created_by: DataTypes.INTEGER,
     updated_by: DataTypes.INTEGER,

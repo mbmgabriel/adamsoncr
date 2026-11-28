@@ -351,7 +351,7 @@ const ResearchController = {
             },
             {
               model: BudgetBreakdowns,
-              attributes: ['fund_id', 'amount'],
+              attributes: ['id', 'fund_id', 'amount', 'custom_name'],
               include: [
                 {
                   model: BudgetBreakdownDetails,
@@ -409,7 +409,9 @@ const ResearchController = {
           budget_breakdowns: research?.BudgetBreakdowns?.map(item => {
             const fund = item?.BudgetBreakdownDetail;
             return ({
+              id: item?.id,
               fund_id: item?.fund_id,
+              custom_name: item?.custom_name,
               amount: item?.amount,
               fund_name: fund?.fund_name
             })

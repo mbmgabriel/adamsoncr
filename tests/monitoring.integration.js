@@ -17,7 +17,7 @@ async function request(account,url,method='GET',body,expected=200){
 async function main(){
  db.sequelize.options.logging=false;await db.sequelize.authenticate();
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});base=`http://127.0.0.1:${server.address().port}/api/v1`;
- const accounts={};for(const key of ['local_researcher','local_crd_staff','local_crd_director','local_admin','local_urb_1']){accounts[key]=await db.UserAccount.findOne({where:{username:key}});assert(accounts[key],`Missing local fixture ${key}`);}
+ const accounts={};for(const key of ['local_researcher','local_crd_staff','local_crd_director','local_admin','local_urb_1','local_chair']){accounts[key]=await db.UserAccount.findOne({where:{username:key}});assert(accounts[key],`Missing local fixture ${key}`);}
  const owner=accounts.local_researcher,staff=accounts.local_crd_staff,director=accounts.local_crd_director;
  const profile=await db.User.findOne({where:{user_account_id:owner.id}});
  research=await db.Research.create({title:'MONITORING INTEGRATION - temporary',status_id:2,created_by:profile.id,research_duration:'12 months'});
@@ -79,7 +79,14 @@ async function main(){
  detail=await request(owner,route);
 
  current=detail.items.find(i=>i.id===item.id);
- await request(director,`${route}/items/${item.id}`,'PUT',{...update,status:'na',revision:current.revision},400);
+ assert.equal(current.conditional,false);
+ await request(director,`${route}/items/${item.id}`,'PUT',{...update,status:'na',remarks:' ',revision:current.revision},400);
+ await request(director,`${route}/items/${item.id}`,'PUT',{...update,status:'na',remarks:'Manuscript review does not apply to this project.',revision:current.revision});
+ detail=await request(director,route);current=detail.items.find(i=>i.id===item.id);
+ assert.equal(current.status,'na');
+ assert.equal(detail.progress.applicable,24);
+ assert.equal(detail.progress.excluded,1);
+ await request(owner,`${route}/items/${item.id}/files`,'POST',upload('draft-na.pdf','%PDF-1.4',current.revision),403);
  await request(director,`${route}/items/${item.id}`,'PUT',{...update,status:'changes',remarks:'',revision:current.revision},400);
  await request(director,`${route}/items/${item.id}`,'PUT',{...update,status:'changes',remarks:'Please revise the abstract.',returned_on:'2026-10-27',revision:current.revision});
  detail=await request(owner,route);assert.equal(detail.progress.percent,0);current=detail.items.find(i=>i.id===item.id);
@@ -128,7 +135,17 @@ async function main(){
  await request(other,`${route}/export`,'GET',null,403);
  await request(accounts.local_admin,`${route}/export`);
  await request(accounts.local_admin,`${route}/clearance`);
+ const approvedProfiles=await db.User.findAll({where:{user_account_id:[staff.id,director.id,accounts.local_chair.id]}});
+ const approvalRows=approvedProfiles.map(person=>({
+   research_id:research.id,form_type_id:1,endorsement_rep_id:person.id,
+   status_id:person.user_account_id===staff.id?6:person.user_account_id===director.id?2:4,
+ }));
+ await db.Endorsements.bulkCreate(approvalRows);
+ const approvalName=account=>approvedProfiles.find(person=>person.user_account_id===account.id);
+ const nameFor=account=>{const person=approvalName(account);return [person.first_name,person.middle_name,person.last_name].map(part=>part?.trim()).filter(Boolean).join(' ');};
+ const expectedApprovers={staff:nameFor(staff),director:nameFor(director)};
  let clearance=await request(owner,`${route}/clearance`);assert.equal(clearance.clearance.saved,false);
+ assert.deepEqual(clearance.clearance.approvers,expectedApprovers);
  await request(owner,`${route}/clearance/export`,'GET',null,409);
  const form={...clearance.clearance.form,date_completed:'2026-10-27',college_department:'Science / Biology',faculty_researchers:['Local Researcher',''],revision:0};
  await request(staff,`${route}/clearance`,'PUT',form,403);
@@ -145,7 +162,8 @@ async function main(){
  assert.equal((await notices()).length,clearanceCount);
 
  await request(owner,`${route}/clearance`,'PUT',form,409);
- await request(accounts.local_admin,`${route}/clearance/export`);
+ const adminClearance=await request(accounts.local_admin,`${route}/clearance/export`);
+ assert.deepEqual(adminClearance.clearance.approvers,expectedApprovers);
  const saved=await request(director,`${route}/clearance/export`);assert.equal(saved.clearance.form.faculty_researchers[0],'Local Researcher');assert.equal(saved.clearance.form.date_completed,'2026-10-27');
  await request(other,`${route}/clearance/export`,'GET',null,403);
  const reopened=await db.MonitoringItem.findByPk(item.id);
@@ -166,6 +184,6 @@ async function main(){
  console.log(`PASS: monitoring integration (${checks} HTTP checks): role and ownership restrictions, enrollment idempotency, checklist dates, concurrency, private downloads, file signatures and versions, review progress, applicability, history, and persisted list.`);
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{
- try{if(project){await db.notifications.destroy({where:{application_type:'monitoring',application_id:project.id},force:true});const items=await db.MonitoringItem.findAll({where:{project_id:project.id}});const ids=items.map(i=>i.id);const files=ids.length?await db.MonitoringAttachment.findAll({where:{item_id:ids}}):[];for(const file of files)await fs.unlink(path.join(fileRoot,file.storage_key)).catch(()=>{});if(ids.length)await db.MonitoringAttachment.destroy({where:{item_id:ids},force:true});await db.MonitoringClearance.destroy({where:{project_id:project.id},force:true});await db.MonitoringEvent.destroy({where:{project_id:project.id},force:true});await db.MonitoringItem.destroy({where:{project_id:project.id},force:true});await project.destroy({force:true});}if(research)await research.destroy({force:true});if(other)await other.destroy({force:true});}catch(e){console.error('Fixture cleanup failed:',e.message);process.exitCode=1;}
+ try{if(project){await db.notifications.destroy({where:{application_type:'monitoring',application_id:project.id},force:true});const items=await db.MonitoringItem.findAll({where:{project_id:project.id}});const ids=items.map(i=>i.id);const files=ids.length?await db.MonitoringAttachment.findAll({where:{item_id:ids}}):[];for(const file of files)await fs.unlink(path.join(fileRoot,file.storage_key)).catch(()=>{});if(ids.length)await db.MonitoringAttachment.destroy({where:{item_id:ids},force:true});await db.MonitoringClearance.destroy({where:{project_id:project.id},force:true});await db.MonitoringEvent.destroy({where:{project_id:project.id},force:true});await db.MonitoringItem.destroy({where:{project_id:project.id},force:true});await project.destroy({force:true});}if(research){await db.Endorsements.destroy({where:{research_id:research.id,form_type_id:1},force:true});await research.destroy({force:true});}if(other)await other.destroy({force:true});}catch(e){console.error('Fixture cleanup failed:',e.message);process.exitCode=1;}
  if(server)await new Promise(resolve=>server.close(resolve));await db.sequelize.close();
 });

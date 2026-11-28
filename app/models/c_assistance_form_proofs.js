@@ -21,6 +21,9 @@ module.exports = (sequelize, DataTypes) => {
   CAssistanceFormProofs.init({
     request_assistance_form_id: DataTypes.INTEGER,
     proof_id: DataTypes.INTEGER,
+    attachment_name: DataTypes.STRING(255),
+    attachment_type: DataTypes.STRING(128),
+    attachment_data: DataTypes.BLOB('long'),
     is_active: DataTypes.INTEGER,
     created_by: DataTypes.INTEGER,
     updated_by: DataTypes.INTEGER,
@@ -28,6 +31,7 @@ module.exports = (sequelize, DataTypes) => {
   }, {
     sequelize,
     modelName: 'CAssistanceFormProofs',
+    defaultScope: { attributes: { exclude: ['attachment_data'] } },
   });
   return CAssistanceFormProofs;
 };

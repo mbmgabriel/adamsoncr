@@ -1,5 +1,6 @@
 const db = require('../../models');
 const { researchEvent } = require('../../services/notifications/service');
+const { budgetEntries } = require('../../services/research/budget');
 const { workflow } = require('../../services/research/workflow');
 const fail = (status, message) => { const error = new Error(message); error.status = status; throw error; };
 
@@ -132,6 +133,7 @@ const ResearchWorkflowController = {
     if (!Array.isArray(req.body.research_investigators) || !Array.isArray(req.body.budget_breakdowns)) {
       fail(400, 'Investigators and budget breakdowns must be arrays.');
     }
+    const budgets = budgetEntries(req.body.budget_breakdowns);
     const details = await db.Research.findByPk(research.id, {
       include: [db.ResearchInvestigators, db.BudgetBreakdowns, db.ResearchDocuments], transaction,
     });
@@ -147,10 +149,10 @@ const ResearchWorkflowController = {
     await research.update({ ...fields, purpose_id: 2, version_number: state.revision_type === 'urb_minor' ? research.version_number : String(previous + 1),
       status_id: state.revision_type === 'urb_minor' ? 3 : 1,
       submitted_date: new Date(), updated_by: req.user.id }, { transaction });
-    for (const [model, entries] of [[db.ResearchInvestigators, req.body.research_investigators], [db.BudgetBreakdowns, req.body.budget_breakdowns]]) {
+    for (const [model, entries] of [[db.ResearchInvestigators, req.body.research_investigators], [db.BudgetBreakdowns, budgets]]) {
       await model.destroy({ where: { research_id: research.id }, transaction });
       const allowed = model === db.ResearchInvestigators ?
-        ['id_number', 'first_name', 'middle_name', 'last_name', 'mobile_number', 'email', 'college', 'dept'] : ['fund_id', 'amount'];
+        ['id_number', 'first_name', 'middle_name', 'last_name', 'mobile_number', 'email', 'college', 'dept'] : ['fund_id', 'amount', 'custom_name'];
       await model.bulkCreate(entries.map(entry => ({
         ...Object.fromEntries(allowed.filter(key => entry[key] !== undefined).map(key => [key, entry[key]])),
         research_id: research.id, created_by: req.user.id,
