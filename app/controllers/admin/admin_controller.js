@@ -1,3 +1,4 @@
+const { lockAccounts, existingIdentity, normalizeEmail } = require('../../services/accounts/identity');
 const db = require('../../models');
 const bcrypt = require('bcrypt');
 const fail = (status, message) => {
@@ -196,11 +197,7 @@ const Admin = {
     const resource = req.params.resource;
     const model = resources[resource];
     if (!model) fail(404, 'Unknown resource.');
-    // Serialize user changes on the role row to keep last-admin checks safe under concurrency.
-    if (resource === 'users') await db.UserRole.findAll({
-      transaction,
-      lock: transaction.LOCK.UPDATE
-    });
+    if (resource === 'users' || resource === 'colleges') await lockAccounts(transaction);
     const record = req.params.id ? await model.findByPk(req.params.id, {
       transaction,
       lock: transaction.LOCK.UPDATE
@@ -229,10 +226,21 @@ const Admin = {
           },
           transaction
         })) fail(409, 'Deactivate the active departments in this college first.');
+      const previousInitials = text(record?.initials).toUpperCase();
+      const initials = body.initials === undefined ? previousInitials : text(body.initials).toUpperCase();
+      if (initials && initials !== previousInitials) {
+        if (!/^[A-Z][A-Z0-9]{1,11}$/.test(initials)) {
+          fail(400, 'Use 2 to 12 letters or digits for college initials, starting with a letter.');
+        }
+        const colleges = await model.findAll({ attributes: ['id', 'initials'], transaction });
+        if (colleges.some(college => college.id !== record?.id && text(college.initials).toUpperCase() === initials)) {
+          fail(409, 'These initials are already assigned to another college.');
+        }
+      }
       values = {
         name,
         name_key: key(name),
-        initials: text(body.initials),
+        initials,
         active
       };
     } else if (resource === 'departments') {
@@ -263,18 +271,11 @@ const Admin = {
       if (!record) values.created_by = req.user.id;
     } else if (resource === 'users') {
       const username = text(body.username),
-        email = text(body.email);
+        email = normalizeEmail(body.email);
       if (!username || username.length > 255 || !text(body.first_name) || !text(body.last_name) ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400,
         'Username, first name, last name, and a valid email are required.');
-      const existingUsername = await db.UserAccount.findOne({
-        where: {
-          username
-        },
-        transaction
-      });
-      if (existingUsername && existingUsername.id !== record?.id) fail(409,
-        'This username already exists.');
+      if (await existingIdentity(email, username, transaction, record?.id)) fail(409, 'This username or email already exists. Manage the existing account.');
       const role = await db.UserRole.findByPk(body.role_id, {
         transaction
       });

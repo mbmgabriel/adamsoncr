@@ -30,6 +30,9 @@ const { upload_service } = require('../../services/upload_service/upload_service
  *              $ref: '#/components/schemas/Login'
 */
 router.post('/login', UserAccountController.login)
+const invitations = require('../../controllers/user_account/urb_invitations');
+router.post('/urb-invitations/validate', invitations.noStore, invitations.publicLimit, invitations.validate);
+router.post('/register/urb', invitations.noStore, invitations.publicLimit, invitations.register);
 router.get('/register/researcher', researcherRegistration.options)
 router.post('/register/researcher', researcherRegistration.register)
 /**

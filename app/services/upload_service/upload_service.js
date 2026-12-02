@@ -4,6 +4,13 @@ const path = require('path');
 const { UNSUPPORTED_MEDIA_TYPE} = require('../../constants/http/status_codes');
 // Create folder for file uploads
 const UPLOADS_DIR = path.join(__dirname, '..', '..', '..', 'storage');
+const researchDocumentTypes = new Map([
+  ['.pdf', 'application/pdf'],
+  ['.doc', 'application/msword'],
+  ['.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['.xls', 'application/vnd.ms-excel'],
+  ['.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+]);
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR);
 }
@@ -67,9 +74,14 @@ const upload_service = multer({
         // no videos, images
         break;
       case 'document_filepath':
-        configureFileType = /pdf/;
-        // pdf
-        break;
+        {
+          const expectedType = researchDocumentTypes.get(path.extname(file.originalname).toLowerCase());
+          if (expectedType && expectedType === file.mimetype) return cb(null, true);
+          return cb({
+            status: UNSUPPORTED_MEDIA_TYPE,
+            message: 'Select a PDF, Word (.doc or .docx), or Excel (.xls or .xlsx) file.',
+          });
+        }
       case 'assignment_image':
         configureFileType = /png|jpe?g|gif/;
         // image

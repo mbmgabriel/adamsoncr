@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
-const { Op } = require('sequelize');
 const { Colleges, Departments, User, UserAccount, UserRole, sequelize } = require('../../models');
 
+const { lockAccounts, existingIdentity } = require('../../services/accounts/identity');
 const RESEARCHER_ROLE_ID = 2;
 const text = value => typeof value === 'string' ? value.trim() : '';
 
@@ -56,7 +56,8 @@ async function register(req, res, next) {
   try {
     const passwordHash = await bcrypt.hash(password, 10);
     const result = await sequelize.transaction(async transaction => {
-      // Serialize public registrations so simultaneous requests cannot claim the same username or email.
+      // Use the same identity lock order as admin writes and invitation acceptance.
+      await lockAccounts(transaction);
       const role = await UserRole.findByPk(RESEARCHER_ROLE_ID, { transaction, lock: transaction.LOCK.UPDATE });
       if (role?.role_name?.toLowerCase() !== 'researcher') return 'unavailable';
 
@@ -67,10 +68,7 @@ async function register(req, res, next) {
       });
       if (!college) return 'department';
 
-      const existing = await UserAccount.findOne({
-        where: { [Op.or]: [{ username }, { email }] },
-        transaction
-      });
+      const existing = await existingIdentity(email, username, transaction);
       if (existing) return 'duplicate';
 
       const account = await UserAccount.create({

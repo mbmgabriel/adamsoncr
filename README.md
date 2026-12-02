@@ -102,3 +102,27 @@ The F-CRD-003 monitoring module follows director approval completion. Setup, per
 ## Multi-researcher demo data
 
 Run `npm run db:local:demo` after the local migrations and base fixtures to add completed/in-progress research and monitoring, plus pending/approved assistance and incentive forms for `demo_anna`, `demo_carlo`, and `demo_mia` (local password `password`). The script is additive and restricted to `adamsoncr_local` on localhost. See [the dataset guide](docs/local-demo-data.md) and [record manifest](docs/local-demo-manifest.json).
+
+## URB invitation registration
+
+Apply `npm run db:migrate` (including `20261130000000-urb-invitations.js`) before deploying the matching frontend. No account backfill is required. URB role ID 8 must exist. Set `FRONTEND_URL` to the exact frontend origin; production invitation links require HTTPS. No mail provider is required: administrators copy and share links privately.
+
+Administrators manage `/api/v1/admin/urb-invitations`: GET lists 20 per page (`page` query parameter), POST creates from `{email}`, and POST `/:id/revoke` or `/:id/replace` cancels or replaces a link. Creation/replacement returns `{invitation, link}` once. Public POST `/api/v1/user/urb-invitations/validate` takes `{token}`; POST `/api/v1/user/register/urb` takes token, username, first/last name, password, confirm_password, and optional middle_name/contact_number/dept_id. The server fixes the email and URB role; do not send email, role, or active overrides. Invalid/expired/revoked/used invitations return 410; duplicates return 409. Successful registration returns 201 without signing in.
+
+Tokens contain 32 random bytes, expire in 72 hours, and are stored only as SHA-256 hashes. Acceptance, account/profile creation, and audit are atomic. All HTTP identity writers lock role rows in ID order before checking usernames/emails. This also protects duplicate pending invitation checks. Do not add another identity-writing path without the same lock/check protocol. Issuers must still be active administrators when their invitations are accepted. Existing inactive and soft-deleted account identities are reserved; historical duplicate emails are not modified.
+
+Rate limits are **30 public validation/registration attempts per IP per 15 minutes**, shared across the two endpoints, and **20 issuance/replacement attempts per administrator per hour**. They return 429 and `Retry-After` seconds. Limits are in memory, bounded, and intended for the current single Node process. For multiple workers/replicas, configure shared limits at the ingress (or replace the limiter with a shared store); restarts reset in-process counters. Do not expose replicas without shared enforcement.
+
+Proxy trust defaults to off. Set `TRUSTED_PROXY_CIDRS` only to comma-separated IPs/CIDRs of the actual trusted ingress proxies, e.g. `127.0.0.1/32,::1/128` for a same-host proxy. The proxy must overwrite client-supplied forwarded headers. Never use a blanket trust or trust an entire client network; otherwise clients can bypass per-IP limits. Confirm deployed client-IP handling before release.
+
+Configure the frontend host/CDN to return `Cache-Control: no-store` and `Referrer-Policy: no-referrer` for `/register/urb` (see frontend README). Exclude invitation POST bodies, response bodies, and full links from ingress/APM/error logs. The app logs paths/status only and suppresses invitation SQL logging. Audit events include recipient/issuer/status/account IDs, never tokens, hashes, or passwords. Possession of a manually shared link is the authorization; email ownership is not independently verified.
+
+Run local integration checks against the persistent fixture database only:
+
+```bash
+node tests/urb-invitations.integration.js
+npm run test:research
+npm run test:admin:local
+```
+
+The integration script guards for `adamsoncr_local` on loopback and cleans its own invitation/account fixtures. Monitor invitation issuance/revocation/acceptance in `admin_audits`, and monitor ingress/API 429/5xx rates. If rollback is needed, roll back the frontend first; leave the additive table in place until the invitation backend is removed.
