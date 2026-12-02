@@ -2,11 +2,12 @@ const db = require('../../models');
 const { Op } = require('sequelize');
 const { emit } = require('../notifications/service');
 const { progress } = require('./checklist');
+const { flagDirector } = require('./final-approval');
 
 // Call inside the monitoring mutation transaction, while its project is locked.
 async function notify(project, actor, event, type, message, transaction, clearance = false) {
   const accounts = await db.UserAccount.findAll({
-    where: { active: true, [Op.or]: [{ id: project.owner_account_id, role_id: 2 }, { role_id: { [Op.in]: [6, 7] } }] },
+    where: { active: true, [Op.or]: [{ id: project.owner_account_id, role_id: 2 }, { role_id: { [Op.in]: type === 'monitoring_awaiting_director' ? [6] : [6, 7] } }] },
     attributes: ['id'], transaction,
   });
   for (const account of accounts) await emit({
@@ -34,9 +35,17 @@ async function changed(project, item, before, actor, event, transaction, upload 
     ? `A file was submitted for “${item.label}” in “${title(project)}”. CRD review is required.`
     : `“${item.label}” in “${title(project)}” was updated: ${labels[item.status]}.${item.remarks ? ` Remarks: ${item.remarks}` : ''}`;
   if (finished && !wasFinished) {
-    type = 'monitoring_completed';
-    message = `Project monitoring for “${title(project)}” is complete. Download the checklist and prepare the researcher clearance form.`;
+    type = 'monitoring_awaiting_director';
+    message = `The checklist for “${title(project)}” is verified and awaiting final CRD Director approval.`;
+    await flagDirector(project, event, actor, transaction);
   } else if (wasFinished && !finished) {
+    if (project.final_approved_at || project.legacy_clearance) {
+      await db.MonitoringEvent.create({
+        project_id: project.id, actor_id: actor.id, actor_name: actor.username,
+        action: 'final_approval_invalidated', changes: JSON.stringify({ approver: project.final_approved_by }),
+      }, { transaction });
+      await project.update({ final_approved_by: null, final_approved_at: null, legacy_clearance: false }, { transaction });
+    }
     type = 'monitoring_reopened';
     message += ' Project monitoring has reopened.';
   }
@@ -46,4 +55,7 @@ async function clearanceSaved(project, actor, event, before, after, transaction)
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   await notify(project, actor, event, 'monitoring_clearance_saved', `Researcher clearance details for “${title(project)}” have been saved and are available for review and printing.`, transaction, true);
 }
-module.exports = { started, changed, clearanceSaved };
+async function approved(project, actor, event, transaction) {
+  await notify(project, actor, event, 'monitoring_completed', `Monitoring for “${title(project)}” has final approval. The checklist PDF and clearance form are available.`, transaction);
+}
+module.exports = { started, changed, clearanceSaved, approved };

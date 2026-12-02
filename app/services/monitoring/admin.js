@@ -1,5 +1,5 @@
 const db = require('../../models');
-const { progress } = require('./checklist');
+const { projectProgress } = require('./final-approval');
 async function rows(query = {}) {
   const [projects, research, profiles, items] = await Promise.all([
     db.MonitoringProject.findAll({order:[['id','DESC']]}),
@@ -13,11 +13,11 @@ async function rows(query = {}) {
   for (const item of items) { if(!grouped.has(item.project_id)) grouped.set(item.project_id,[]); grouped.get(item.project_id).push(item); }
   const result = projects.filter(p=>approved.has(p.research_id)).map(project=>{
     const snapshot=JSON.parse(project.snapshot), owner=owners.get(project.owner_account_id);
-    const value=progress(grouped.get(project.id)||[]);
+    const value=projectProgress(grouped.get(project.id)||[],project);
     return {id:project.id,research_id:project.research_id,research_code:project.research_code,title:snapshot.title,
       applicant:snapshot.researchers.join(', '),college:snapshot.college,department:snapshot.department,
       college_id:owner?.Department?.college_id||null,department_id:owner?.dept_id||null,
-      progress:value,status:value.finished?'complete':'in_progress',created_at:project.created_at};
+      progress:value,status:value.finished?'complete':value.awaiting_director?'awaiting_director':'in_progress',created_at:project.created_at};
   });
   return result.filter(row=>(!query.q || [row.title,row.applicant,row.college,row.department,row.research_code,`Research #${row.research_id}`].join(' ').toLowerCase().includes(String(query.q).trim().toLowerCase()))
     && (!query.college_id || String(row.college_id)===String(query.college_id))

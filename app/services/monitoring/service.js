@@ -39,7 +39,7 @@ async function syncApproved(account){
 }
 async function access(account,id,transaction){
   if(!/^\d+$/.test(String(id)))fail(404,'Project not found.');
-  const project=await db.MonitoringProject.findByPk(id,{transaction,...(transaction?{lock:transaction.LOCK.UPDATE}:{})});
+  const project=await db.MonitoringProject.findByPk(id,{transaction,...(transaction?{lock:transaction.LOCK.UPDATE,...(db.sequelize.getDialect()==='mssql'?{tableHint:db.Sequelize.TableHints.UPDLOCK}:{})}:{})});
   if(!project)fail(404,'Project not found.');
   if(Number(account.role_id)===2&&project.owner_account_id!==account.id)fail(403,'This project does not belong to you.');
   const research=await db.Research.findByPk(project.research_id,{transaction});
@@ -49,7 +49,7 @@ async function access(account,id,transaction){
 }
 async function itemFor(project,id,transaction){
   if(!/^\d+$/.test(String(id)))fail(404,'Requirement not found.');
-  const item=await db.MonitoringItem.findOne({where:{id,project_id:project.id},transaction,...(transaction?{lock:transaction.LOCK.UPDATE}:{})});
+  const item=await db.MonitoringItem.findOne({where:{id,project_id:project.id},transaction,...(transaction?{lock:transaction.LOCK.UPDATE,...(db.sequelize.getDialect()==='mssql'?{tableHint:db.Sequelize.TableHints.UPDLOCK}:{})}:{})});
   if(!item)fail(404,'Requirement not found.');return item;
 }
 function checkRevision(item,value){if(!['number','string'].includes(typeof value)||!Number.isSafeInteger(Number(value))||value===''||Number(value)!==item.revision)fail(409,'This requirement changed. Reload the project before saving.');}

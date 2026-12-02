@@ -1,5 +1,6 @@
 const db=require('../../models');
 const service=require('../../services/monitoring/service');
+const finalApproval=require('../../services/monitoring/final-approval');
 const notifications=require('../../services/monitoring/notifications');
 const fs=require('fs/promises');
 const path=require('path');
@@ -9,12 +10,53 @@ const uploadRoot=path.resolve(__dirname,'../../../private_uploads/monitoring');
 const fields=['id','item_id','filename','content_type','byte_size','created_by','created_at'];
 const run=fn=>async(req,res,next)=>{try{res.json(await fn(req));}catch(e){if(e.status)return res.status(e.status).json({message:e.message});next(e);}};
 const editor=req=>{if(![6,7].includes(Number(req.user.role_id)))service.fail(403,'Only CRD staff and directors can update the checklist.');};
+async function approvalStatus(project, items, account, transaction) {
+  const progress = finalApproval.projectProgress(items, project);
+  const director = progress.awaiting_director ? await finalApproval.assignedDirector(project, transaction) : null;
+  return {
+    ...progress,
+    director_assignment_needed: progress.awaiting_director && !director,
+    can_approve: Number(account.role_id) === 7 && Boolean(director) && Number(director.id) === Number(account.id),
+  };
+}
 const c={
+  approve:run(async req=>{
+    if(Number(req.user.role_id)!==7) service.fail(403,'Only the assigned CRD Director can approve monitoring.');
+    return db.sequelize.transaction(async transaction=>{
+      const project=await service.access(req.user,req.params.id,transaction);
+      const items=await db.MonitoringItem.findAll({where:{project_id:project.id},transaction});
+      const progress=await approvalStatus(project,items,req.user,transaction);
+      if(!progress.awaiting_director) service.fail(409,'This project is not awaiting final approval.');
+      if(!progress.can_approve) service.fail(403,'Only the assigned CRD Director can approve monitoring.');
+      const approvedAt=new Date();
+      await project.update({final_approved_by:req.user.id,final_approved_at:approvedAt},{transaction});
+      const event=await service.log(project.id,null,req.user,'final_approved',{approved_at:approvedAt},transaction);
+      await notifications.approved(project,req.user,event,transaction);
+      return {message:'Monitoring completion approved.'};
+    });
+  }),
+  assignDirector:run(async req=>{
+    if(Number(req.user.role_id)!==1) service.fail(403,'Only administrators can assign a director.');
+    return db.sequelize.transaction(async transaction=>{
+      const project=await service.access(req.user,req.params.id,transaction);
+      const director=await finalApproval.activeDirector(req.body.director_id || 0,transaction);
+      if(!director) service.fail(400,'Select an active CRD Director.');
+      const items=await db.MonitoringItem.findAll({where:{project_id:project.id},transaction});
+      const progress=await approvalStatus(project,items,req.user,transaction);
+      if(!progress.awaiting_director) service.fail(409,'This project is not awaiting final approval.');
+      const current=await finalApproval.assignedDirector(project,transaction);
+      if(Number(current?.id)===Number(director.id)) return {message:'This director is already assigned.'};
+      await project.update({director_account_id:director.id},{transaction});
+      const event=await service.log(project.id,null,req.user,'director_assigned',{director_id:director.id},transaction);
+      await finalApproval.flagDirector(project,event,req.user,transaction);
+      return {message:'CRD Director assigned.'};
+    });
+  }),
   list:run(async req=>{
     await service.syncApproved(req.user);
     const projects=await db.MonitoringProject.findAll({where:Number(req.user.role_id)===2?{owner_account_id:req.user.id}:{},order:[['id','DESC']]});
     const result=[];
-    for(const project of projects){const research=await db.Research.findByPk(project.research_id);if(!research||Number(research.status_id)!==2)continue;const items=await db.MonitoringItem.findAll({where:{project_id:project.id}});result.push({...service.serialize(project),progress:service.progress(items)});}
+    for(const project of projects){const research=await db.Research.findByPk(project.research_id);if(!research||Number(research.status_id)!==2)continue;const items=await db.MonitoringItem.findAll({where:{project_id:project.id}});result.push({...service.serialize(project),progress:await approvalStatus(project,items,req.user)});}
     return {projects:result};
   }),
   detail:run(async req=>{
@@ -22,7 +64,11 @@ const c={
     const items=await db.MonitoringItem.findAll({where:{project_id:project.id},order:[['position','ASC']]});
     const attachments=items.length?await db.MonitoringAttachment.findAll({where:{item_id:items.map(i=>i.id)},attributes:fields,order:[['id','DESC']]}):[];
     const events=await db.MonitoringEvent.findAll({where:{project_id:project.id},order:[['id','DESC']],limit:100});
-    return {project:service.serialize(project),progress:service.progress(items),items:items.map(i=>({...i.toJSON(),attachments:attachments.filter(a=>a.item_id===i.id)})),events:await require('../../services/monitoring/history').historyActors(events)};
+    const progress=await approvalStatus(project,items,req.user);
+    const directors=Number(req.user.role_id)===1 && progress.awaiting_director
+      ? await db.UserAccount.findAll({where:{role_id:7,active:true},attributes:['id','username'],order:[['username','ASC']]})
+      : [];
+    return {project:service.serialize(project),progress,directors,items:items.map(i=>({...i.toJSON(),attachments:attachments.filter(a=>a.item_id===i.id)})),events:await require('../../services/monitoring/history').historyActors(events)};
   }),
   update:run(async req=>{
     editor(req);

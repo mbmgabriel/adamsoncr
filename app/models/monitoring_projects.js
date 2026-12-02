@@ -1,1 +1,1 @@
-module.exports=(s,D)=>s.define('MonitoringProject',{research_id:D.INTEGER,research_code:D.STRING(32),owner_account_id:D.INTEGER,form_version:D.STRING,snapshot:D.TEXT},{tableName:'monitoring_projects'});
+module.exports=(s,D)=>s.define('MonitoringProject',{research_id:D.INTEGER,research_code:D.STRING(32),owner_account_id:D.INTEGER,form_version:D.STRING,snapshot:D.TEXT,director_account_id:D.INTEGER,final_approved_by:D.INTEGER,final_approved_at:D.DATE,legacy_clearance:D.BOOLEAN},{tableName:'monitoring_projects'});

@@ -6,8 +6,8 @@ async function completed(req,transaction){
   // All checklist writers lock the project too, so the export is one consistent snapshot.
   const project=await service.access(req.user,req.params.id,transaction);
   const items=await db.MonitoringItem.findAll({where:{project_id:project.id},order:[['position','ASC']],transaction});
-  const progress=service.progress(items);
-  if(!progress.finished)service.fail(409,'Complete all applicable monitoring requirements before downloading forms or filling out clearance.');
+  const progress=require('../../services/monitoring/final-approval').projectProgress(items,project);
+  if(!progress.finished)service.fail(409,'Final CRD Director approval is required before downloading final forms or filling out clearance.');
   return {project:service.serialize(project),items:items.map(i=>i.toJSON()),progress,generated_at:new Date().toISOString()};
 }
 const approverRoles = {3:'coordinator',4:'chair',5:'dean',6:'staff',7:'director'};
